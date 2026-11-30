@@ -22,17 +22,7 @@ void BuildMonitor::begin(const char* ssid, const char* password, const char* url
     password_ = password;
     url_ = url;
     token_ = token;
-    start();
-}
 
-void BuildMonitor::begin(Endpoint endpoint, const char* deviceId) {
-    if (!endpoint || inbox_) return;
-    endpoint_ = endpoint;
-    deviceId_ = deviceId;
-    start();
-}
-
-void BuildMonitor::start() {
     inbox_ = xQueueCreate(1, sizeof(Snapshot));
     if (!inbox_ || xTaskCreate(pollTask, "build-status", 8192, this, 1, nullptr) != pdPASS) {
         if (inbox_) vQueueDelete(inbox_);
@@ -57,12 +47,10 @@ void BuildMonitor::update() {
 
 void BuildMonitor::pollTask(void* context) {
     auto& monitor = *static_cast<BuildMonitor*>(context);
-    if (!monitor.endpoint_) {
-        WiFi.persistent(false);
-        WiFi.mode(WIFI_STA);
-        WiFi.setAutoReconnect(true);
-        WiFi.begin(monitor.ssid_, monitor.password_);
-    }
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(monitor.ssid_, monitor.password_);
     uint32_t lastReconnect = millis();
 
     for (;;) {
@@ -72,7 +60,7 @@ void BuildMonitor::pollTask(void* context) {
                 snapshot.receivedAt = millis();
                 xQueueOverwrite(monitor.inbox_, &snapshot);
             }
-        } else if (!monitor.endpoint_ && millis() - lastReconnect >= kReconnectMs) {
+        } else if (millis() - lastReconnect >= kReconnectMs) {
             lastReconnect = millis();
             WiFi.reconnect();
         }
@@ -81,21 +69,13 @@ void BuildMonitor::pollTask(void* context) {
 }
 
 bool BuildMonitor::fetchSnapshot(Snapshot& snapshot) const {
-    String url, token;
-    if (endpoint_) {
-        if (!endpoint_(url, token)) return false;
-    } else {
-        url = url_;
-        token = token_;
-    }
     WiFiClient connection;
     HTTPClient http;
     http.setConnectTimeout(kHttpTimeoutMs);
     http.setTimeout(kHttpTimeoutMs);
-    if (!http.begin(connection, url)) return false;
+    if (!http.begin(connection, url_)) return false;
 
-    http.addHeader("Authorization", String("Bearer ") + token);
-    if (deviceId_) http.addHeader("X-DeskPet-Device", deviceId_);
+    http.addHeader("Authorization", String("Bearer ") + token_);
     if (http.GET() != HTTP_CODE_OK) return false;
     const int length = http.getSize();
     if (length <= 0 || static_cast<size_t>(length) > kMaxResponse) return false;

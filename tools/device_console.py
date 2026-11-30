@@ -26,9 +26,10 @@ class DevicePresence:
 
     def touch(self, device, address):
         if not DEVICE_ID.fullmatch(device):
-            return
+            return False
         with self.lock:
             self.devices[device] = (address, time(), monotonic())
+        return True
 
     def snapshot(self):
         with self.lock:

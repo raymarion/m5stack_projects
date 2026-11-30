@@ -126,6 +126,17 @@ def serve(args, state):
             self.wfile.write(result)
 
         def do_GET(self):
+            if self.path == "/presence":
+                if not self.may_read("/presence"):
+                    return
+                device = self.headers.get("X-DeskPet-Device", "")
+                if not presence.touch(device, self.client_address[0]):
+                    self.send_error(400)
+                    return
+                self.send_response(204)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
             if not self.may_read("/status"):
                 return
             try:

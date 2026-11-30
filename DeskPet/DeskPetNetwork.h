@@ -3,7 +3,7 @@
 #include <Arduino.h>
 
 namespace DeskPetNetwork {
-enum class Link { Joining, MacUnavailable, MacFound };
+enum class Link { Joining, MacUnavailable, MacOffline, Online };
 enum class Setup { Closed, Starting, Ready, Failed };
 
 bool begin();

@@ -2,6 +2,7 @@
 #include "NetworkSettings.h"
 #include "WifiProfiles.h"
 
+#include <HTTPClient.h>
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
@@ -16,6 +17,8 @@ constexpr uint16_t kPort = 8765;
 constexpr uint32_t kJoinTimeout = 10000;
 constexpr uint32_t kProbeInterval = 3000;
 constexpr uint32_t kHostTimeout = 12000;
+constexpr uint32_t kPresenceInterval = 2000;
+constexpr uint16_t kPresenceTimeout = 800;
 constexpr uint32_t kSetupTimeout = 300000;
 constexpr char kDiscover[] = "DESKPET-DISCOVER/1 ";
 constexpr char kHost[] = "DESKPET-HOST/1 ";
@@ -162,6 +165,17 @@ void findHost(int fd, const IPAddress& local, const IPAddress& mask, char* nonce
     sendto(fd, request, length, 0, reinterpret_cast<sockaddr*>(&destination), sizeof(destination));
 }
 
+bool reportPresence(const String& baseUrl, const char* token) {
+    WiFiClient connection;
+    HTTPClient http;
+    http.setConnectTimeout(kPresenceTimeout);
+    http.setTimeout(kPresenceTimeout);
+    if (!http.begin(connection, baseUrl + "/presence")) return false;
+    http.addHeader("Authorization", String("Bearer ") + token);
+    http.addHeader("X-DeskPet-Device", boardId);
+    return http.GET() == HTTP_CODE_NO_CONTENT;
+}
+
 void runNetwork(void*) {
     WifiProfiles profiles;
     Preferences prefs;
@@ -179,10 +193,11 @@ void runNetwork(void*) {
     WebServer web(80);
     int discovery = -1;
     uint32_t applyAt = 0;
-    uint32_t setupStarted = 0, nextJoin = 0, nextProbe = 0, lastHost = 0;
+    uint32_t setupStarted = 0, nextJoin = 0, nextProbe = 0, lastHost = 0, nextPresence = 0;
     size_t nextProfile = 0, lastTried = 0;
     bool portalOpen = false;
     IPAddress ownAddress;
+    String macUrl;
     char nonce[33]{};
 
     web.on("/", HTTP_GET, [&] {
@@ -209,6 +224,7 @@ void runNetwork(void*) {
         const auto command = setupCommand.exchange(SetupCommand::None);
         if (command == SetupCommand::Open && !portalOpen) {
             publishEndpoint("", "");
+            macUrl = "";
             if (discovery >= 0) close(discovery);
             discovery = -1;
             ownAddress = IPAddress();
@@ -247,6 +263,7 @@ void runNetwork(void*) {
         } else if (WiFi.status() != WL_CONNECTED || WiFi.localIP() == IPAddress()) {
             if (ownAddress != IPAddress()) {
                 publishEndpoint("", "");
+                macUrl = "";
                 if (discovery >= 0) close(discovery);
                 discovery = -1;
                 ownAddress = IPAddress();
@@ -268,6 +285,7 @@ void runNetwork(void*) {
             if (local != ownAddress) {
                 nextProfile = lastTried;
                 publishEndpoint("", "");
+                macUrl = "";
                 if (discovery >= 0) close(discovery);
                 discovery = -1;
                 ownAddress = local;
@@ -279,12 +297,17 @@ void runNetwork(void*) {
             if (*profiles.token) {
                 IPAddress host;
                 if (discovery >= 0 && *nonce && receiveHost(discovery, nonce, profiles.token, host)) {
-                    publishEndpoint("http://" + host.toString() + ":8765/status", profiles.token);
+                    const String foundUrl = "http://" + host.toString() + ":8765";
+                    if (macUrl != foundUrl) {
+                        macUrl = foundUrl;
+                        publishEndpoint(macUrl, profiles.token);
+                        nextPresence = now;
+                    }
                     lastHost = now;
-                    linkState = Link::MacFound;
                     nonce[0] = 0;
                 }
-                if (now - lastHost >= kHostTimeout && linkState == Link::MacFound) {
+                if (!macUrl.isEmpty() && now - lastHost >= kHostTimeout) {
+                    macUrl = "";
                     publishEndpoint("", "");
                     linkState = Link::MacUnavailable;
                 }
@@ -292,6 +315,10 @@ void runNetwork(void*) {
                     if (discovery < 0) discovery = openDiscovery();
                     if (discovery >= 0) findHost(discovery, local, WiFi.subnetMask(), nonce);
                     nextProbe = now + kProbeInterval;
+                }
+                if (!macUrl.isEmpty() && static_cast<int32_t>(now - nextPresence) >= 0) {
+                    linkState = reportPresence(macUrl, profiles.token) ? Link::Online : Link::MacOffline;
+                    nextPresence = millis() + kPresenceInterval;
                 }
             }
         }

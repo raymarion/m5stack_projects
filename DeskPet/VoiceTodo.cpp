@@ -113,14 +113,11 @@ void VoiceTodo::sendTask(void* context) {
 VoiceTodo::Status VoiceTodo::sendClip() {
     String url, token;
     if (WiFi.status() != WL_CONNECTED || !DeskPetNetwork::endpoint(url, token)) return Status::Retry;
-    url.remove(url.length() - 7);
-    url += "/voice";
-
     WiFiClient connection;
     HTTPClient http;
     http.setConnectTimeout(1500);
     http.setTimeout(45000);
-    if (!http.begin(connection, url)) return Status::Retry;
+    if (!http.begin(connection, url + "/voice")) return Status::Retry;
     http.addHeader("Authorization", String("Bearer ") + token);
     http.addHeader("X-DeskPet-Device", DeskPetNetwork::deviceId());
     http.addHeader("Content-Type", "application/octet-stream");

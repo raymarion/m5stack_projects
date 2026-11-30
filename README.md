@@ -1,6 +1,6 @@
 # CoreS3 桌面搭档与 Cardputer 构建控制台
 
-CoreS3 的固件里有三个应用。点底部 `PET` 玩桌面宠物，点 `BUILD` 通过局域网 Wi-Fi 查看 Mac 构建，点 `VOICE` 按住说一句待办。构建状态会在后台继续更新，宠物功能可以离线运行。三个页面右上角都显示电量，绿色代表正在充电，红色提醒低电量，`USB` 表示只由 USB 供电，`--` 表示暂时无法读取电量。
+点 CoreS3 底部的 `PET` 玩桌面宠物，点 `VOICE` 按住说一句待办。宠物功能可以离线运行。右上角显示电量，绿色代表正在充电，红色提醒低电量，`USB` 表示只由 USB 供电，`--` 表示暂时无法读取电量。
 
 ## Cardputer 构建控制台
 
@@ -18,7 +18,7 @@ python3 tools/build_pet.py build --board cardputer --dry-run
 
 ## CoreS3 编译和上传
 
-1. 在 Arduino IDE 安装 M5Stack ESP32 板卡包和 `M5Unified`、`M5GFX` 库。用 IDE 编译时，也把仓库的 `libraries/DeskPetBuildStatus` 复制到 sketchbook `libraries` 目录。
+1. 在 Arduino IDE 安装 M5Stack ESP32 板卡包和 `M5Unified`、`M5GFX` 库。
 2. 打开 [DeskPet/DeskPet.ino](DeskPet/DeskPet.ino)，选开发板 `M5CoreS3`。工具菜单中将 `USB Mode` 设为 `Hardware CDC and JTAG`，将 `USB CDC On Boot` 设为 `Enabled`。本机编译通过的组合为板卡包 `3.2.6`、M5Unified `0.2.23` 和 M5GFX `0.2.32`。
 3. 接上 USB-C 数据线，选中 CoreS3 串口，再点「上传」。需要手动进入下载模式时，长按 RESET 约 2 秒，看到绿灯亮起后松开。 [官方烧录指南](https://docs.m5stack.com/en/arduino/m5cores3/program)
 
@@ -27,8 +27,7 @@ python3 tools/build_pet.py build --board cardputer --dry-run
 也可以在仓库根目录用 Arduino CLI 编译。
 
 ```sh
-arduino-cli compile --library "$PWD/libraries/DeskPetBuildStatus" \
-  --fqbn 'm5stack:esp32:m5stack_cores3:USBMode=hwcdc,CDCOnBoot=cdc' DeskPet
+arduino-cli compile --fqbn 'm5stack:esp32:m5stack_cores3:USBMode=hwcdc,CDCOnBoot=cdc' DeskPet
 ```
 
 ## CoreS3 配网和换网
@@ -37,7 +36,7 @@ arduino-cli compile --library "$PWD/libraries/DeskPetBuildStatus" \
 2. 用手机连接该热点，在浏览器打开 `http://192.168.4.1`，输入家里或公司的 2.4 GHz Wi-Fi 名称和密码。开放网络的密码留空。首次配对输入 Mac 的配对码，换网时可留空保留原配对码。保存后板子会关闭热点并尝试连接。
 3. 给另一个网络重复一次即可。板子可记住 5 个 Wi-Fi，开机按最近配置的顺序尝试，断线先尝试刚连过的网络。保存同名 Wi-Fi 会更新它的密码。第六个网络会替换最早保存的网络。
 
-板子能沿用已有 `DeskPet/WifiSettings.h` 的网络和配对码。之后从手机更新即可。新装 CoreS3 不用创建私有头文件。CoreS3 通过局域网 UDP 8765 找到已配对的 Mac，再使用 TCP 8765 读取状态和上传录音。如果公司网络只允许点对点 TCP、拦截局域网广播，板子可能停在 `Finding Mac`。公司网页登录和 802.1X 配网暂未实现。语音使用局域网 HTTP，请在受信任的局域网使用。
+板子能沿用已有 `DeskPet/WifiSettings.h` 的网络和配对码。之后从手机更新即可。新装 CoreS3 不用创建私有头文件。CoreS3 通过局域网 UDP 8765 找到已配对的 Mac，再使用 TCP 8765 报告在线和上传录音。如果公司网络只允许点对点 TCP、拦截局域网广播，板子可能停在 `Finding Mac`。公司网页登录和 802.1X 配网暂未实现。语音使用局域网 HTTP，请在受信任的局域网使用。
 
 ## Mac 登录后启动
 
@@ -54,7 +53,7 @@ python3 tools/login_service.py --enable
 open http://127.0.0.1:8766/
 ```
 
-Mac 本地页面显示 CoreS3 的最后在线时间和最近 50 条语音待办。设备连续约 8 秒未读到状态就显示离线。设备在线记录从 Mac 服务启动时开始。页面只监听本机回环地址。
+Mac 本地页面显示 CoreS3 的最后在线时间和最近 50 条语音待办。约 8 秒没收到设备的在线报告就显示离线。设备在线记录从 Mac 服务启动时开始。页面只监听本机回环地址。
 
 新装时可用下面的命令生成首次配对码。已经有 `pairing-token` 时沿用。
 
@@ -72,13 +71,13 @@ mkdir -p "$deskpet_dir"
 python3 tools/build_pet.py build
 ```
 
-完整日志留在 Mac 终端。`BUILD` 页大约每秒读取一次最新状态，显示等待、运行、成功和失败。失败时点主画面可以看一条编译诊断，再点一次返回。约 4 秒收不到有效状态时，CoreS3 会提示正在加入 Wi-Fi、正在找 Mac 或 Mac 失联。接通后会读回 Mac 保存的最新状态。
+完整日志留在 Mac 终端。Cardputer 可显示等待、运行、成功和失败，失败时按 Enter 查看诊断。
 
 没接板子也可以启动服务并跑构建。只想离线编译和预览状态时用 `python3 tools/build_pet.py build --dry-run`。要构建另一个 CoreS3 工程，可在 `build` 后加 `--sketch /path/to/Sketch`。
 
 ## 无线语音待办
 
-语音和构建共用 Mac 状态服务、局域网地址与配对令牌。进入 `VOICE`，按住主画面说话，再松手。一次录音最多 12 秒，Mac 完成转写和本地保存后，CoreS3 显示 `Saved`。保存失败时可以点 `Retry` 重发同一段录音，或点 `Discard` 丢弃。待重发的录音在板子的内存里，断电或重启后会清空。
+语音使用 Mac 服务和配对令牌。进入 `VOICE`，按住主画面说话，再松手。一次录音最多 12 秒，Mac 完成转写和本地保存后，CoreS3 显示 `Saved`。保存失败时可以点 `Retry` 重发同一段录音，或点 `Discard` 丢弃。待重发的录音在板子的内存里，断电或重启后会清空。
 
 启用语音时，在 Mac 上准备一个带 `faster-whisper` 的 Python 3.11 环境，并指向本地的多语言模型目录。`Systran/faster-whisper-small` 是一个可用的模型。模型准备好后，推理在 Mac 本地进行。 [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
 

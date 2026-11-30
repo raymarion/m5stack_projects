@@ -1,5 +1,4 @@
 #include <M5Unified.h>
-#include <DeskPetBuildStatus.h>
 #include "DeskPetNetwork.h"
 #include "VoiceTodo.h"
 
@@ -34,16 +33,16 @@ constexpr uint8_t kPowerStatus = 0x00;
 constexpr uint8_t kBatteryPresent = 1 << 3;
 constexpr uint8_t kUsbInputGood = 1 << 5;
 constexpr int kTabsY = 201;
+constexpr int kTabSplit = 160;
 constexpr uint32_t kWifiSetupHoldMs = 2500;
 
-enum class Face { Awake, Blink, Asleep, Happy, Dizzy, Worried };
-enum class App { Pet, Build, Voice };
+enum class Face { Awake, Blink, Asleep, Happy, Dizzy };
+enum class App { Pet, Voice };
 
 M5Canvas canvas(&M5.Display);
-BuildMonitor buildMonitor;
 VoiceTodo voiceTodo;
 App activeApp = App::Pet;
-bool showBuildReason = false;
+bool networkStarted = false;
 bool hasCanvas = false;
 bool displayDimmed = false;
 bool displayNeedsRedraw = false;
@@ -149,25 +148,16 @@ void updateMotion(uint32_t now) {
 void updateTouch(uint32_t now) {
     const auto& touch = M5.Touch.getDetail();
     if (touch.wasPressed() && touch.y >= kTabsY && !voiceTodo.capturing()) {
-        App selected = App::Voice;
-        if (touch.x < 110) selected = App::Pet;
-        else if (touch.x < 210) selected = App::Build;
+        const App selected = touch.x < kTabSplit ? App::Pet : App::Voice;
         if (selected != activeApp) {
             activeApp = selected;
-            showBuildReason = false;
             lastActivity = now;
             blinkStarted = now;
             blinking = false;
         }
-    } else if (touch.wasPressed() && activeApp == App::Build) {
-        if (buildMonitor.status() == BuildMonitor::Status::Failed) {
-            showBuildReason = !showBuildReason;
-        }
-    } else if (touch.wasPressed() && activeApp == App::Voice && touch.y < kTabsY) {
-        if (buildMonitor.status() != BuildMonitor::Status::NotConfigured) {
-            chirpPending = false;
-            voiceTodo.press(touch.x >= 160);
-        }
+    } else if (touch.wasPressed() && activeApp == App::Voice && touch.y < kTabsY && networkStarted) {
+        chirpPending = false;
+        voiceTodo.press(touch.x >= 160);
     } else if (touch.wasPressed() && activeApp == App::Pet) {
         lastActivity = now;
         tappedAt = now;
@@ -245,10 +235,6 @@ void drawEye(lgfx::LovyanGFX& screen, int x, int y, Face face, uint32_t color) {
             screen.drawLine(x - 10, y - 11, x + 10, y + 11, kFaceColor);
             screen.drawLine(x - 10, y + 11, x + 10, y - 11, kFaceColor);
             break;
-        case Face::Worried:
-            screen.fillRoundRect(x - 22, y - 23, 44, 47, 15, color);
-            screen.fillCircle(x, y + 7, 9, kFaceColor);
-            break;
         case Face::Awake:
             screen.fillRoundRect(x - 25, y - 35, 50, 70, 23, color);
             screen.fillCircle(x + 4, y + 3, 13, kFaceColor);
@@ -289,12 +275,10 @@ void drawTabs(lgfx::LovyanGFX& screen) {
     screen.setFont(&fonts::Font0);
     screen.setTextSize(2);
     screen.setTextColor(0xE6F0FAU);
-    screen.fillRoundRect(16, kTabsY, 88, 32, 10, activeApp == App::Pet ? 0x28554EU : kFaceColor);
-    screen.fillRoundRect(116, kTabsY, 88, 32, 10, activeApp == App::Build ? 0x28554EU : kFaceColor);
-    screen.fillRoundRect(216, kTabsY, 88, 32, 10, activeApp == App::Voice ? 0x28554EU : kFaceColor);
-    screen.drawCenterString("PET", 60, 209);
-    screen.drawCenterString("BUILD", 160, 209);
-    screen.drawCenterString("VOICE", 260, 209);
+    screen.fillRoundRect(16, kTabsY, 136, 32, 10, activeApp == App::Pet ? 0x28554EU : kFaceColor);
+    screen.fillRoundRect(168, kTabsY, 136, 32, 10, activeApp == App::Voice ? 0x28554EU : kFaceColor);
+    screen.drawCenterString("PET", 84, 209);
+    screen.drawCenterString("VOICE", 236, 209);
 }
 
 void readBattery(uint32_t now) {
@@ -336,94 +320,8 @@ void drawBattery(lgfx::LovyanGFX& screen) {
     screen.drawString(batteryUsbOnly ? "USB" : text, 273, 18);
 }
 
-void drawBuild(lgfx::LovyanGFX& screen, uint8_t phase) {
-    using Status = BuildMonitor::Status;
-    screen.fillScreen(kBackground);
-    screen.fillRoundRect(12, 12, 296, 178, 16, kFaceColor);
-    screen.setFont(&fonts::Font0);
-    screen.setTextSize(1);
-    screen.setTextDatum(lgfx::textdatum_t::top_left);
-    screen.setTextColor(0xA7BDD1U);
-    screen.drawString("MAC BUILD", 26, 25);
-
-    const Status status = buildMonitor.status();
-    if (status == Status::Failed && showBuildReason) {
-        screen.setTextColor(0xFFA795U);
-        screen.setTextSize(2);
-        screen.drawString("Build failed", 26, 47);
-        screen.setTextColor(0xEDF3F9U);
-        screen.setTextSize(1);
-        constexpr size_t columns = 44;
-        const char* text = buildMonitor.reason();
-        for (int y = 77; *text; y += 19) {
-            char row[columns + 1];
-            size_t i = 0;
-            while (i < columns && *text) row[i++] = *text++;
-            row[i] = '\0';
-            screen.drawString(row, 26, y);
-        }
-        screen.setTextColor(0xA7BDD1U);
-        screen.drawString("Tap to go back", 26, 167);
-        return;
-    }
-
-    const char* label = "Waiting for a build";
-    uint32_t accent = 0x8399B4U;
-    Face face = Face::Asleep;
-    switch (status) {
-        case Status::NotConfigured:
-            label = "Set up Wi-Fi";
-            break;
-        case Status::Connecting:
-            label = "Connecting to Mac";
-            break;
-        case Status::Offline:
-            switch (DeskPetNetwork::link()) {
-                case DeskPetNetwork::Link::Joining: label = "Joining Wi-Fi"; break;
-                case DeskPetNetwork::Link::MacUnavailable: label = "Finding Mac"; break;
-                case DeskPetNetwork::Link::MacFound: label = "Mac offline"; break;
-            }
-            accent = 0xFFA795U;
-            break;
-        case Status::Waiting:
-            break;
-        case Status::Running:
-            label = "Building";
-            accent = 0xFFD085U;
-            face = Face::Awake;
-            break;
-        case Status::Succeeded:
-            label = "Build passed";
-            accent = 0x9CF2D2U;
-            face = Face::Happy;
-            break;
-        case Status::Failed:
-            label = "Build failed";
-            accent = 0xFFA795U;
-            face = Face::Worried;
-            break;
-    }
-    drawEye(screen, 108, 90, face, accent);
-    drawEye(screen, 212, 90, face, accent);
-    if (status == Status::Running) {
-        for (int i = 0; i < 3; ++i) screen.fillCircle(147 + 13 * i, 125, i == phase ? 4 : 2, accent);
-    } else if (status == Status::Failed) {
-        screen.fillEllipse(160, 134, 12, 8, accent);
-        screen.fillEllipse(160, 138, 12, 8, kFaceColor);
-    } else if (status == Status::Succeeded) {
-        screen.fillEllipse(160, 124, 11, 9, accent);
-        screen.fillRect(148, 114, 25, 10, kFaceColor);
-    }
-    screen.setTextColor(accent);
-    screen.setTextSize(2);
-    screen.drawCenterString(label, 160, 147);
-    if (status == Status::Failed) {
-        screen.setTextSize(1);
-        screen.drawCenterString("Tap for details", 160, 171);
-    }
-}
-
-void drawVoice(lgfx::LovyanGFX& screen) {
+void drawVoice(lgfx::LovyanGFX& screen, DeskPetNetwork::Link link) {
+    using Link = DeskPetNetwork::Link;
     using Status = VoiceTodo::Status;
     const Status status = voiceTodo.status();
     const char* label = "Hold to speak";
@@ -431,9 +329,15 @@ void drawVoice(lgfx::LovyanGFX& screen) {
     uint32_t accent = 0x9CF2D2U;
     switch (status) {
         case Status::Ready:
-            if (buildMonitor.status() == BuildMonitor::Status::NotConfigured) {
-                label = "Set up Wi-Fi";
-                hint = "See the setup guide on your Mac";
+            if (!networkStarted) {
+                label = "Wi-Fi unavailable";
+                hint = "Restart CoreS3";
+            } else if (link != Link::Online) {
+                if (link == Link::Joining) label = "Joining Wi-Fi";
+                else if (link == Link::MacUnavailable) label = "Finding Mac";
+                else label = "Mac offline";
+                hint = "Hold PET to set up Wi-Fi";
+                accent = 0xFFD085U;
             }
             break;
         case Status::Recording: label = "Recording"; hint = "Release to send (12s max)"; accent = 0xFFA795U; break;
@@ -475,26 +379,23 @@ void render(Face face, uint8_t phase) {
     static App previousApp = App::Pet;
     static Face previousFace = Face::Awake;
     static uint8_t previousPhase = 0;
-    static uint32_t previousRevision = 0;
-    static bool previousDetails = false;
+    static auto previousVoice = VoiceTodo::Status::Ready;
+    static auto previousLink = DeskPetNetwork::Link::Joining;
     static int previousBatteryLevel = -1;
     static bool previousBatteryCharging = false;
     static bool previousUsbOnly = false;
-    uint32_t revision = 0;
-    if (activeApp == App::Build) {
-        revision = buildMonitor.revision() * 3 + static_cast<uint32_t>(DeskPetNetwork::link());
-    }
-    if (activeApp == App::Voice) revision = static_cast<uint32_t>(voiceTodo.status());
+    const auto voice = voiceTodo.status();
+    const auto link = DeskPetNetwork::link();
+    const bool voiceUnchanged = activeApp != App::Voice || (voice == previousVoice && link == previousLink);
     if (drawn && !displayNeedsRedraw && activeApp == previousApp && face == previousFace && phase == previousPhase &&
-        revision == previousRevision && showBuildReason == previousDetails &&
+        voiceUnchanged &&
         batteryLevel == previousBatteryLevel && batteryCharging == previousBatteryCharging &&
         batteryUsbOnly == previousUsbOnly) return;
 
     auto& screen = hasCanvas ? static_cast<lgfx::LovyanGFX&>(canvas) : M5.Display;
     screen.startWrite();
     if (activeApp == App::Pet) drawFace(screen, face, phase);
-    else if (activeApp == App::Build) drawBuild(screen, phase);
-    else drawVoice(screen);
+    else drawVoice(screen, link);
     drawTabs(screen);
     drawBattery(screen);
     screen.endWrite();
@@ -504,8 +405,8 @@ void render(Face face, uint8_t phase) {
     previousApp = activeApp;
     previousFace = face;
     previousPhase = phase;
-    previousRevision = revision;
-    previousDetails = showBuildReason;
+    previousVoice = voice;
+    previousLink = link;
     previousBatteryLevel = batteryLevel;
     previousBatteryCharging = batteryCharging;
     previousUsbOnly = batteryUsbOnly;
@@ -551,7 +452,7 @@ bool handleWifiSetup(uint32_t now) {
         ignoreWakeTouch = touch.isPressed();
     }
     const bool voiceBusy = voiceTodo.capturing() || voiceTodo.status() == VoiceTodo::Status::Sending;
-    const bool holdingPet = touch.isPressed() && touch.y >= kTabsY && touch.x < 110 && !voiceBusy;
+    const bool holdingPet = touch.isPressed() && touch.y >= kTabsY && touch.x < kTabSplit && !voiceBusy && networkStarted;
     if (!holdingPet) wifiHoldStarted = 0;
     else if (!wifiHoldStarted) wifiHoldStarted = now;
     else if (now - wifiHoldStarted >= kWifiSetupHoldMs) {
@@ -576,7 +477,7 @@ void setup() {
     hasCanvas = canvas.createSprite(320, 240) != nullptr;
     hasImu = M5.Imu.isEnabled();
     hasProximity = beginProximity();
-    if (DeskPetNetwork::begin()) buildMonitor.begin(DeskPetNetwork::endpoint, DeskPetNetwork::deviceId());
+    networkStarted = DeskPetNetwork::begin();
     Serial.printf("DeskPet ready | IMU %s | proximity %s | speaker %s\n",
                   hasImu ? "OK" : "unavailable", hasProximity ? "OK" : "unavailable",
                   M5.Speaker.isEnabled() ? "OK" : "unavailable");
@@ -595,10 +496,6 @@ void loop() {
         delay(20);
         return;
     }
-    const uint32_t revision = buildMonitor.revision();
-    buildMonitor.update();
-    if (revision != buildMonitor.revision()) showBuildReason = false;
-
     const bool wasNear = handNear;
     updateProximity(now);
     const bool touchPressed = M5.Touch.getDetail().isPressed();
@@ -616,8 +513,7 @@ void loop() {
         const Face face = currentFace(now);
         render(face, face == Face::Dizzy ? (now / 120) % 2 : 0);
     } else {
-        const bool running = activeApp == App::Build && buildMonitor.status() == BuildMonitor::Status::Running;
-        render(Face::Awake, running ? (now / 260) % 3 : 0);
+        render(Face::Awake, 0);
     }
     delay(5);
 }

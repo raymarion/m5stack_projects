@@ -10,8 +10,6 @@ public:
 
     // The network task uses these strings for the lifetime of the monitor.
     void begin(const char* ssid, const char* password, const char* url, const char* token);
-    using Endpoint = bool (*)(String& url, String& token);
-    void begin(Endpoint endpoint, const char* deviceId);
     void update();
     Status status() const { return status_; }
     const char* reason() const { return reason_; }
@@ -25,7 +23,6 @@ private:
     };
 
     static void pollTask(void* context);
-    void start();
     bool fetchSnapshot(Snapshot& snapshot) const;
     static bool parseSnapshot(const char* data, size_t length, Snapshot& snapshot);
     void show(Status next, const char* reason = "");
@@ -39,6 +36,4 @@ private:
     const char* password_ = nullptr;
     const char* url_ = nullptr;
     const char* token_ = nullptr;
-    const char* deviceId_ = nullptr;
-    Endpoint endpoint_ = nullptr;
 };
