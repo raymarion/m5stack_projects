@@ -55,6 +55,19 @@ open http://127.0.0.1:8766/
 
 Mac 本地页面显示 CoreS3 的最后在线时间和最近 50 条语音待办。约 8 秒没收到设备的在线报告就显示离线。设备在线记录从 Mac 服务启动时开始。页面只监听本机回环地址。
 
+### 把待办发给 Codex
+
+在待办后点「发给 Codex」，核对或编辑转写，选择目标项目，再点「确认发送」。Mac 使用已登录的 Codex CLI 在所选项目启动一个新的任务，可在网页查看执行结果。所选工作区允许写入，CLI 沿用沙箱，运行期间不会请求提升权限。普通录音仍只保存为待办。网页里的任务状态保留到服务重启。
+
+任务结果支持 Markdown 表格、链接和代码块。项目内的源码链接可以打开并定位到行。已有 Mac 环境可用下面的命令补装渲染依赖。
+
+```sh
+uv pip install --python "$HOME/Library/Application Support/DeskPet/voice-env/bin/python" \
+  -r tools/requirements-dashboard.txt
+```
+
+项目列表默认包含当前仓库。启用登录服务时可以多次传入 `--codex-project /path/to/repo`，添加其他 Git 工作区。手动运行 `tools/build_pet.py serve` 时也支持同一参数。
+
 新装时可用下面的命令生成首次配对码。已经有 `pairing-token` 时沿用。
 
 ```sh
@@ -85,7 +98,7 @@ python3 tools/build_pet.py build
 deskpet_dir="$HOME/Library/Application Support/DeskPet"
 uv venv --python 3.11 "$deskpet_dir/voice-env"
 uv pip install --python "$deskpet_dir/voice-env/bin/python" \
-  'faster-whisper==1.2.1' 'huggingface-hub==0.36.2'
+  'faster-whisper==1.2.1' 'huggingface-hub==0.36.2' -r tools/requirements-dashboard.txt
 
 # 本地尚未缓存模型时，下载一次。
 "$deskpet_dir/voice-env/bin/python" -c \

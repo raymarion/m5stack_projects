@@ -11,6 +11,7 @@ import sys
 import tempfile
 
 from build_pet import DEFAULT_TOKEN_FILE, ROOT
+from codex_tasks import git_projects
 
 
 LABEL = "local.deskpet.service"
@@ -30,7 +31,7 @@ def default_model():
                key=lambda path: path.stat().st_mtime, default=None)
 
 
-def definition(python, model, token_file):
+def definition(python, model, token_file, projects=()):
     log = str(SUPPORT / "login-service.log")
     return {
         "Label": LABEL,
@@ -39,6 +40,7 @@ def definition(python, model, token_file):
             "--bind", "0.0.0.0", "--discover", "--dashboard-port", "8766",
             "--voice-model", str(model), "--voice-locale", "zh-CN",
             "--token-file", str(token_file),
+            *[argument for project in projects for argument in ("--codex-project", str(project))],
         ],
         "WorkingDirectory": str(ROOT),
         "RunAtLoad": True,
@@ -67,6 +69,8 @@ def main():
     parser.add_argument("--python", type=Path, default=SUPPORT / "voice-env" / "bin" / "python")
     parser.add_argument("--model", type=Path)
     parser.add_argument("--token-file", type=Path, default=DEFAULT_TOKEN_FILE)
+    parser.add_argument("--codex-project", action="append", type=Path, default=[],
+                        help="Add a Git checkout to the dashboard project list")
     parser.add_argument("--enable", action="store_true", help="Install and load the user LaunchAgent")
     args = parser.parse_args()
     python = args.python.expanduser().absolute()
@@ -79,7 +83,11 @@ def main():
     if not token_file.is_file() or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", token_file.read_text().strip()):
         parser.error("Provide the existing pairing token file with --token-file")
 
-    contents = plistlib.dumps(definition(python, model, token_file))
+    try:
+        projects = git_projects(args.codex_project)
+    except ValueError as error:
+        parser.error(str(error))
+    contents = plistlib.dumps(definition(python, model, token_file, projects))
     if not args.enable:
         sys.stdout.buffer.write(contents)
         return

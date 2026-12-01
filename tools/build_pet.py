@@ -20,6 +20,7 @@ import unicodedata
 
 from voice_todo import MAX_AUDIO_BYTES, MIN_AUDIO_BYTES, SAMPLE_BYTES, VoiceInbox
 from device_console import DevicePresence, dashboard_server, discovery_server, run_in_background
+from codex_tasks import CodexTasks
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -184,7 +185,11 @@ def serve(args, state):
             finder = stack.enter_context(discovery_server(server.server_address, token.encode("ascii")))
             stack.callback(run_in_background(finder))
         if args.dashboard_port is not None:
-            dashboard = stack.enter_context(dashboard_server(args.dashboard_port, presence, args.todo_db, inbox is not None))
+            projects = [ROOT] if (ROOT / ".git").exists() else []
+            codex = CodexTasks([*projects, *args.codex_project], args.codex_bin)
+            dashboard = stack.enter_context(
+                dashboard_server(args.dashboard_port, presence, args.todo_db, inbox is not None, codex)
+            )
             stack.callback(run_in_background(dashboard))
             print(f"[DeskPet] Dashboard http://127.0.0.1:{dashboard.server_port}/", flush=True)
         print(f"[DeskPet] Serving http://{args.bind}:{server.server_port}/status", flush=True)
@@ -280,6 +285,9 @@ def main():
     server.add_argument("--port", type=int, default=8765)
     server.add_argument("--discover", action="store_true", help="Respond to paired devices looking for this server on the LAN")
     server.add_argument("--dashboard-port", type=int, help="Serve the dashboard on this Mac at 127.0.0.1")
+    server.add_argument("--codex-project", action="append", type=Path, default=[],
+                        help="Add a Git checkout to the dashboard project list")
+    server.add_argument("--codex-bin", type=Path, help="Override the local Codex CLI executable")
     server.add_argument("--token-file", type=Path, help="Read the pairing token from a local file")
     server.add_argument("--voice-model", type=Path, help="Enable voice with a local faster-whisper model directory")
     server.add_argument("--voice-locale", default="zh-CN", help="Transcription locale")
