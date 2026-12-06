@@ -1,5 +1,7 @@
+#include <CoreS3AppMenu.h>
 #include <M5Unified.h>
 #include "DeskPetNetwork.h"
+#include "VoiceRepeat.h"
 #include "VoiceTodo.h"
 
 namespace {
@@ -33,20 +35,28 @@ constexpr uint8_t kPowerStatus = 0x00;
 constexpr uint8_t kBatteryPresent = 1 << 3;
 constexpr uint8_t kUsbInputGood = 1 << 5;
 constexpr int kTabsY = 201;
-constexpr int kTabSplit = 160;
+constexpr int kPetTabEnd = 110;
+constexpr int kVoiceTabEnd = 210;
 constexpr uint32_t kWifiSetupHoldMs = 2500;
+constexpr int kMenuX = 16;
+constexpr int kMenuY = 12;
+constexpr int kMenuWidth = 76;
+constexpr int kMenuHeight = 32;
 
 enum class Face { Awake, Blink, Asleep, Happy, Dizzy };
-enum class App { Pet, Voice };
+enum class App { Pet, Voice, Repeat };
 
 M5Canvas canvas(&M5.Display);
 VoiceTodo voiceTodo;
+VoiceRepeat voiceRepeat;
 App activeApp = App::Pet;
 bool networkStarted = false;
 bool hasCanvas = false;
 bool displayDimmed = false;
 bool displayNeedsRedraw = false;
 bool ignoreWakeTouch = false;
+bool menuAvailable = false;
+bool menuFailed = false;
 uint32_t wifiHoldStarted = 0;
 uint32_t lastDisplayActivity = 0;
 bool hasProximity = false;
@@ -145,11 +155,31 @@ void updateMotion(uint32_t now) {
     }
 }
 
+bool voiceHasUnsavedRecording() {
+    using Status = VoiceTodo::Status;
+    const auto status = voiceTodo.status();
+    return voiceTodo.capturing() || status == Status::Sending ||
+           status == Status::Retry || status == Status::NeedsService;
+}
+
+bool audioBusy() {
+    return voiceRepeat.busy() || voiceTodo.capturing() || voiceTodo.status() == VoiceTodo::Status::Sending;
+}
+
 void updateTouch(uint32_t now) {
     const auto& touch = M5.Touch.getDetail();
-    if (touch.wasPressed() && touch.y >= kTabsY && !voiceTodo.capturing()) {
-        const App selected = touch.x < kTabSplit ? App::Pet : App::Voice;
-        if (selected != activeApp) {
+    if (menuAvailable && touch.wasPressed() &&
+        touch.x >= kMenuX && touch.x < kMenuX + kMenuWidth &&
+        touch.y >= kMenuY && touch.y < kMenuY + kMenuHeight) {
+        if (!voiceHasUnsavedRecording() && !voiceRepeat.busy()) {
+            const auto error = CoreS3AppMenu::open(CoreS3AppMenu::App::Menu);
+            Serial.printf("Return to menu: %s\n", esp_err_to_name(error));
+            menuFailed = true;
+            displayNeedsRedraw = true;
+        }
+    } else if (touch.wasPressed() && touch.y >= kTabsY) {
+        const App selected = touch.x < kPetTabEnd ? App::Pet : touch.x < kVoiceTabEnd ? App::Voice : App::Repeat;
+        if (selected != activeApp && !voiceTodo.capturing() && !voiceRepeat.busy()) {
             activeApp = selected;
             lastActivity = now;
             blinkStarted = now;
@@ -158,6 +188,9 @@ void updateTouch(uint32_t now) {
     } else if (touch.wasPressed() && activeApp == App::Voice && touch.y < kTabsY && networkStarted) {
         chirpPending = false;
         voiceTodo.press(touch.x >= 160);
+    } else if (touch.wasPressed() && activeApp == App::Repeat) {
+        chirpPending = false;
+        voiceRepeat.press();
     } else if (touch.wasPressed() && activeApp == App::Pet) {
         lastActivity = now;
         tappedAt = now;
@@ -169,11 +202,11 @@ void updateTouch(uint32_t now) {
         chirpPending = false;
     }
     voiceTodo.update(activeApp == App::Voice && touch.isPressed());
+    voiceRepeat.update(activeApp == App::Repeat && touch.isPressed());
 }
 
 void updateDisplayPower(uint32_t now, bool touchPressed, bool approached) {
-    const bool voiceBusy = voiceTodo.capturing() || voiceTodo.status() == VoiceTodo::Status::Sending;
-    if (touchPressed || approached || voiceBusy) lastDisplayActivity = now;
+    if (touchPressed || approached || audioBusy()) lastDisplayActivity = now;
 
     if (displayDimmed) {
         if (!touchPressed && !approached) return;
@@ -275,10 +308,20 @@ void drawTabs(lgfx::LovyanGFX& screen) {
     screen.setFont(&fonts::Font0);
     screen.setTextSize(2);
     screen.setTextColor(0xE6F0FAU);
-    screen.fillRoundRect(16, kTabsY, 136, 32, 10, activeApp == App::Pet ? 0x28554EU : kFaceColor);
-    screen.fillRoundRect(168, kTabsY, 136, 32, 10, activeApp == App::Voice ? 0x28554EU : kFaceColor);
-    screen.drawCenterString("PET", 84, 209);
-    screen.drawCenterString("VOICE", 236, 209);
+    screen.fillRoundRect(16, kTabsY, 88, 32, 10, activeApp == App::Pet ? 0x28554EU : kFaceColor);
+    screen.fillRoundRect(116, kTabsY, 88, 32, 10, activeApp == App::Voice ? 0x28554EU : kFaceColor);
+    screen.fillRoundRect(216, kTabsY, 88, 32, 10, activeApp == App::Repeat ? 0x28554EU : kFaceColor);
+    screen.drawCenterString("PET", 60, 209);
+    screen.drawCenterString("VOICE", 160, 209);
+    screen.drawCenterString("REPEAT", 260, 209);
+}
+
+void drawMenuButton(lgfx::LovyanGFX& screen, bool locked) {
+    screen.setFont(&fonts::Font0);
+    screen.setTextSize(1);
+    screen.setTextColor(locked ? 0x95A8B8U : 0xE6F0FAU);
+    screen.fillRoundRect(kMenuX, kMenuY, kMenuWidth, kMenuHeight, 8, locked ? kFaceColor : 0x27465AU);
+    screen.drawCenterString(menuFailed ? "Menu error" : "Menu", kMenuX + kMenuWidth / 2, kMenuY + 12);
 }
 
 void readBattery(uint32_t now) {
@@ -374,30 +417,62 @@ void drawVoice(lgfx::LovyanGFX& screen, DeskPetNetwork::Link link) {
     }
 }
 
+void drawRepeat(lgfx::LovyanGFX& screen, VoiceRepeat::Status status) {
+    using Status = VoiceRepeat::Status;
+    const char* label = "Hold to speak";
+    const char* hint = "Release to hear it back (8s max)";
+    uint32_t accent = 0x9CF2D2U;
+    switch (status) {
+        case Status::Ready: break;
+        case Status::Recording: label = "Recording"; hint = "Release to play"; accent = 0xFFA795U; break;
+        case Status::Finishing: label = "Getting audio ready"; hint = ""; break;
+        case Status::Playing: label = "Playing"; hint = ""; break;
+        case Status::TooShort: label = "Too short"; hint = "Hold while you speak"; break;
+        case Status::Unavailable: label = "Audio unavailable"; hint = "Hold to try again"; accent = 0xFFA795U; break;
+    }
+    screen.fillScreen(kBackground);
+    screen.fillRoundRect(12, 12, 296, 178, 16, kFaceColor);
+    screen.setFont(&fonts::Font0);
+    screen.setTextSize(1);
+    screen.setTextColor(0xA7BDD1U);
+    screen.drawCenterString("VOICE REPEAT", 160, 25);
+    screen.setTextSize(2);
+    screen.setTextColor(accent);
+    screen.drawCenterString(label, 160, 89);
+    screen.setTextSize(1);
+    screen.drawCenterString(hint, 160, 123);
+}
+
 void render(Face face, uint8_t phase) {
     static bool drawn = false;
     static App previousApp = App::Pet;
     static Face previousFace = Face::Awake;
     static uint8_t previousPhase = 0;
     static auto previousVoice = VoiceTodo::Status::Ready;
+    static auto previousRepeat = VoiceRepeat::Status::Ready;
     static auto previousLink = DeskPetNetwork::Link::Joining;
     static int previousBatteryLevel = -1;
     static bool previousBatteryCharging = false;
     static bool previousUsbOnly = false;
+    static bool previousMenuLocked = false;
     const auto voice = voiceTodo.status();
+    const auto repeat = voiceRepeat.status();
     const auto link = DeskPetNetwork::link();
+    const bool menuLocked = menuAvailable && (voiceHasUnsavedRecording() || voiceRepeat.busy());
     const bool voiceUnchanged = activeApp != App::Voice || (voice == previousVoice && link == previousLink);
     if (drawn && !displayNeedsRedraw && activeApp == previousApp && face == previousFace && phase == previousPhase &&
-        voiceUnchanged &&
+        voiceUnchanged && repeat == previousRepeat && previousMenuLocked == menuLocked &&
         batteryLevel == previousBatteryLevel && batteryCharging == previousBatteryCharging &&
         batteryUsbOnly == previousUsbOnly) return;
 
     auto& screen = hasCanvas ? static_cast<lgfx::LovyanGFX&>(canvas) : M5.Display;
     screen.startWrite();
     if (activeApp == App::Pet) drawFace(screen, face, phase);
-    else drawVoice(screen, link);
+    else if (activeApp == App::Voice) drawVoice(screen, link);
+    else drawRepeat(screen, repeat);
     drawTabs(screen);
     drawBattery(screen);
+    if (menuAvailable) drawMenuButton(screen, menuLocked);
     screen.endWrite();
     if (hasCanvas) canvas.pushSprite(0, 0);
     drawn = true;
@@ -406,10 +481,12 @@ void render(Face face, uint8_t phase) {
     previousFace = face;
     previousPhase = phase;
     previousVoice = voice;
+    previousRepeat = repeat;
     previousLink = link;
     previousBatteryLevel = batteryLevel;
     previousBatteryCharging = batteryCharging;
     previousUsbOnly = batteryUsbOnly;
+    previousMenuLocked = menuLocked;
 }
 
 bool handleWifiSetup(uint32_t now) {
@@ -451,8 +528,7 @@ bool handleWifiSetup(uint32_t now) {
         displayNeedsRedraw = true;
         ignoreWakeTouch = touch.isPressed();
     }
-    const bool voiceBusy = voiceTodo.capturing() || voiceTodo.status() == VoiceTodo::Status::Sending;
-    const bool holdingPet = touch.isPressed() && touch.y >= kTabsY && touch.x < kTabSplit && !voiceBusy && networkStarted;
+    const bool holdingPet = touch.isPressed() && touch.y >= kTabsY && touch.x < kPetTabEnd && !audioBusy() && networkStarted;
     if (!holdingPet) wifiHoldStarted = 0;
     else if (!wifiHoldStarted) wifiHoldStarted = now;
     else if (now - wifiHoldStarted >= kWifiSetupHoldMs) {
@@ -471,6 +547,7 @@ void setup() {
     if (M5.Display.width() < M5.Display.height()) M5.Display.setRotation(1);
     M5.Display.setBrightness(kDisplayBrightness);
     M5.Speaker.setVolume(80);
+    menuAvailable = CoreS3AppMenu::available(CoreS3AppMenu::App::Menu);
 
     canvas.setColorDepth(16);
     canvas.setPsram(true);

@@ -1,6 +1,6 @@
 # CoreS3 桌面搭档与 Cardputer 构建控制台
 
-点 CoreS3 底部的 `PET` 玩桌面宠物，点 `VOICE` 按住说一句待办。宠物功能可以离线运行。右上角显示电量，绿色代表正在充电，红色提醒低电量，`USB` 表示只由 USB 供电，`--` 表示暂时无法读取电量。
+点 CoreS3 底部的 `PET` 玩桌面宠物，点 `VOICE` 按住说一句待办。点 `REPEAT` 进入复读机，按住主画面说话，松手后从板载扬声器播放。最多录 8 秒，录满后自动播放，声音只在板上临时处理。宠物和复读机都可以离线运行。右上角显示电量，绿色代表正在充电，红色提醒低电量，`USB` 表示只由 USB 供电，`--` 表示暂时无法读取电量。
 
 ## Cardputer 构建控制台
 
@@ -18,7 +18,7 @@ python3 tools/build_pet.py build --board cardputer --dry-run
 
 ## CoreS3 编译和上传
 
-1. 在 Arduino IDE 安装 M5Stack ESP32 板卡包和 `M5Unified`、`M5GFX` 库。
+1. 在 Arduino IDE 安装 M5Stack ESP32 板卡包和 `M5Unified`、`M5GFX` 库，并将仓库里的 `libraries/CoreS3AppMenu` 加入 Arduino 的 sketchbook `libraries` 目录。
 2. 打开 [DeskPet/DeskPet.ino](DeskPet/DeskPet.ino)，选开发板 `M5CoreS3`。工具菜单中将 `USB Mode` 设为 `Hardware CDC and JTAG`，将 `USB CDC On Boot` 设为 `Enabled`。本机编译通过的组合为板卡包 `3.2.6`、M5Unified `0.2.23` 和 M5GFX `0.2.32`。
 3. 接上 USB-C 数据线，选中 CoreS3 串口，再点「上传」。需要手动进入下载模式时，长按 RESET 约 2 秒，看到绿灯亮起后松开。 [官方烧录指南](https://docs.m5stack.com/en/arduino/m5cores3/program)
 
@@ -27,8 +27,11 @@ python3 tools/build_pet.py build --board cardputer --dry-run
 也可以在仓库根目录用 Arduino CLI 编译。
 
 ```sh
-arduino-cli compile --fqbn 'm5stack:esp32:m5stack_cores3:USBMode=hwcdc,CDCOnBoot=cdc' DeskPet
+arduino-cli compile --library libraries/CoreS3AppMenu \
+  --fqbn 'm5stack:esp32:m5stack_cores3:USBMode=hwcdc,CDCOnBoot=cdc' DeskPet
 ```
+
+要在板上切换桌宠和视频通话，参见 [CoreS3 应用目录](CoreS3Launcher/README.md)。
 
 ## CoreS3 配网和换网
 

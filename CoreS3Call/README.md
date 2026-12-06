@@ -15,6 +15,7 @@
 cp CoreS3Call/CallSettings.example.h CoreS3Call/CallSettings.h
 python3 CoreS3Call/configure_tls.py 192.168.4.123
 arduino-cli compile \
+  --library libraries/CoreS3AppMenu \
   --fqbn 'm5stack:esp32:m5stack_cores3:USBMode=hwcdc,CDCOnBoot=cdc' CoreS3Call
 ```
 

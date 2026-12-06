@@ -1,3 +1,4 @@
+#include <CoreS3AppMenu.h>
 #include <M5Unified.h>
 #include <WiFi.h>
 #include <esp_https_server.h>
@@ -24,6 +25,10 @@ namespace {
 constexpr uint32_t kRingingTimeout = 30000;
 constexpr uint32_t kPeerTimeout = 8000;
 constexpr int kControlsY = 208;
+constexpr int kMenuX = 84;
+constexpr int kMenuY = 194;
+constexpr int kMenuWidth = 152;
+constexpr int kMenuHeight = 36;
 enum class Phase { Idle, Ringing, Active };
 std::mutex callLock;
 Phase phase = Phase::Idle;
@@ -33,6 +38,8 @@ uint32_t ringAt = 0, lastPeer = 0;
 uint8_t* requestBuffer = nullptr;
 uint8_t* replyBuffer = nullptr;
 httpd_handle_t server = nullptr;
+bool menuAvailable = false;
+bool menuFailed = false;
 
 void renewPin() {
     snprintf(pin, sizeof(pin), "%06lu", static_cast<unsigned long>(esp_random() % 1000000));
@@ -171,6 +178,23 @@ void line(const char* text, int y) {
     M5.Display.drawCenterString(text, 160, y);
 }
 
+void drawMenuButton() {
+    if (!menuAvailable) return;
+    M5.Display.fillRoundRect(kMenuX, kMenuY, kMenuWidth, kMenuHeight, 8, 0x27465AU);
+    line(menuFailed ? "Menu error" : "Menu", kMenuY + 10);
+}
+
+void handleMenuTap(const m5::Touch_Class::touch_detail_t& touch) {
+    if (!menuAvailable || !touch.wasPressed() ||
+        touch.x < kMenuX || touch.x >= kMenuX + kMenuWidth ||
+        touch.y < kMenuY || touch.y >= kMenuY + kMenuHeight) return;
+
+    const auto error = CoreS3AppMenu::open(CoreS3AppMenu::App::Menu);
+    Serial.printf("Return to menu: %s\n", esp_err_to_name(error));
+    menuFailed = true;
+    drawMenuButton();
+}
+
 void draw(Phase current, const char* code, IPAddress ip) {
     auto& screen = M5.Display;
     screen.fillScreen(0x101c23);
@@ -194,6 +218,7 @@ void draw(Phase current, const char* code, IPAddress ip) {
             snprintf(label, sizeof(label), "Call PIN: %s", code);
             line(label, 143);
         }
+        drawMenuButton();
     }
 }
 
@@ -212,6 +237,8 @@ void setup() {
     M5.Display.setTextSize(2);
     M5.Display.setTextColor(TFT_WHITE);
     M5.Display.fillScreen(0x101c23);
+    menuAvailable = CoreS3AppMenu::available(CoreS3AppMenu::App::Menu);
+    drawMenuButton();
     if (!*kCallWifiSsid || !*kCallCertificate || !*kCallKey) {
         line("Set Wi-Fi and TLS", 100);
         Serial.println("Add local CallSettings.h and TLSCredentials.h; see README.");
@@ -235,13 +262,15 @@ void setup() {
 }
 
 void loop() {
+    CallMedia::updateBoard();
+    const auto touch = M5.Touch.getDetail();
     if (!ready) {
+        handleMenuTap(touch);
         delay(45);
         return;
     }
-    CallMedia::updateBoard();
-    const auto touch = M5.Touch.getDetail();
     const IPAddress ip = WiFi.status() == WL_CONNECTED ? WiFi.localIP() : IPAddress();
+    static Phase previous = Phase::Active;
     Phase current;
     char code[7];
     {
@@ -259,11 +288,12 @@ void loop() {
             }
         } else if (touch.wasPressed() && phase == Phase::Active && touch.y >= kControlsY) {
             resetCall();
+        } else if (phase == Phase::Idle && previous == Phase::Idle) {
+            handleMenuTap(touch);
         }
         current = phase;
         std::memcpy(code, pin, sizeof(code));
     }
-    static Phase previous = Phase::Active;
     static IPAddress previousIp;
     static char previousCode[7]{};
     if (current != previous || ip != previousIp || std::strcmp(code, previousCode)) {
